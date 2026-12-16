@@ -69,7 +69,7 @@
 
 | 公式発表で確認できる事実 | 教材用に創作した実装（実システムの推定・特定ではありません） |
 |---|---|
-| **層1（Pod 名のテンプレート評価）**：アドバイザリは「The `KERNEL_POD_NAME` variable is rendered using Jinja2, allowing for code execution via template expression statements, in this code:」と説明し、PoC の最初の節で「Simple demonstration of SSTI using `{{7 * 7}}`」を示しています。リンク先の脆弱な版のコードは、`{{` と `}}` を両方含むときに `Environment(loader=BaseLoader(), autoescape=True)` の `from_string(pod_name).render(**keywords)` で描画していました。3.3.0 のリリースノートは「SSTI fix in KERNEL_POD_NAME substitution」と書いています | 架空の起動サービスの `determine_pod_name()` が同じ形で `KERNEL_POD_NAME` を評価する構成。再現と検証には無害な目印の式（算術・連結・フィルタ・添字・文 `{% if %}`・文字列のメソッドの呼び出しと属性の参照）だけを使い、OS コマンドの実行も、`__` で始まる属性をたどる式も再現しません |
+| **層1（Pod 名のテンプレート評価）**：アドバイザリは「The `KERNEL_POD_NAME` variable is rendered using Jinja2, allowing for code execution via template expression statements, in this code:」と説明し、PoC の最初の節で「Simple demonstration of SSTI using `{{7 * 7}}`」を示しています。リンク先の脆弱な版のコードは、`{{` と `}}` を両方含むときに `Environment(loader=BaseLoader(), autoescape=True)` の `from_string(pod_name).render(**keywords)` で描画していました。3.3.0 のリリースノートは「SSTI fix in KERNEL_POD_NAME substitution」と書いています | 架空の起動サービスの `determine_pod_name()` が同じ形で `KERNEL_POD_NAME` を評価する構成。再現と検証には無害な目印の式（算術・割り算・比較・連結・フィルタ・添字・テスト `is`・文 `{% if %}`・文字列のメソッドの呼び出しと属性の参照）だけを使い、OS コマンドの実行も、`__` で始まる属性をたどる式も再現しません |
 | **層2（マニフェストへの値の流し込み）**：同じ日に別の番号で公表された GHSA-cfw7-6c5v-2wjq（CVE-2026-44182、CWE-74）は「The server interpolates untrusted environment variables (e.g., `KERNEL_XXX`) into Kubernetes manifests without YAML-aware escaping, enabling YAML injection attacks.」と説明し、`securityContext` などのキーの上書きと複数文書の注入に触れています。3.4.0 のリリースノートは「All kernels: client env values containing `$`, a backtick, a newline, a carriage return or NUL are rejected with HTTP 400.」と書いています | 雛形 `launcher/templates/kernel-pod.yaml.j2` が `KERNEL_WORKING_DIR` を二重引用符の中にそのまま書き込む構成。製品では `KERNEL_WORKING_DIR` は既定で無視されます（GHSA-cfw7 の説明）が、本教材では既定で使う構成にしています。本件のアドバイザリは `kernel_working_dir` などもテンプレート注入の経路と書いていますが、本教材はこの経路を、別に公表されたマニフェストの構造の注入（CVE-2026-44182）として扱います |
 | **層3（起動サービス用トークンの権限）**：アドバイザリは「The Enterprise Gateway service account has R/W access to several resource kinds.」とし、`kubectl auth can-i --list` の結果で secrets・pods・namespaces に `[get watch list create delete]`、rolebindings に `[get list create delete]` があることを示しています。公開されている Helm チャートの ClusterRole も同じ種類の権限を持ち、ClusterRoleBinding でクラスタ全体に結び付けられます | `orchestrator/policy.json` の ClusterRole `launcher-controller` と ClusterRoleBinding で、同じ種類の権限を起動サービスのトークンに与える構成。**この層の直し方（名前空間の中の Pod だけに絞る RoleBinding）は開発元の修正ではありません**。Kubernetes 公式文書の RBAC の推奨（最小権限・名前空間単位の付与）に基づいて、教材として足した多層防御です。模擬オーケストレータは、API で作った RoleBinding を保存するだけで、認可の判定には使いません（教材の簡略化） |
 | **層4（Pod の安全基準の強制）**：アドバイザリは、盗んだトークンで特権 Pod や `hostPath` をマウントした Pod を動かしてクラスタ全体を侵害できると述べています。3.4.0 のリリースノートは「Namespaces that Enterprise Gateway creates enforce the `baseline` Pod Security Standard.」と書いています | 模擬オーケストレータが、名前空間のラベル `pod-security.kubernetes.io/enforce: baseline` を見て、特権・`hostPath`・`hostNetwork` などを含む Pod を拒否する構成（本物の Pod Security Admission の一部だけを模したもの）。`main` では `lab-kernels` にラベルが無いため検査されません |
@@ -98,11 +98,11 @@ docker compose up -d --build
 3. 起動サービス用のトークンで、別の名前空間の Secret を読めて、全名前空間の Secret を一覧でき、RoleBinding を作れること
 4. `lab-kernels` に特権の Pod と `hostPath` の Pod を作れること
 
-終了コードは、4点すべてを再現できれば0、どれかを再現できなければ1（`FAIL` と表示）、判定できないとき（サービスが起動していない・接続の失敗・5xx の応答・管理者のトークンや起動サービス用のトークンが合わない（401）など。`ERROR` と表示）は2です。起動サービスが模擬オーケストレータの拒否を伝える 502 は、判定できないときではなく遮断の結果として扱います。2点めは、模擬オーケストレータが受け付けたかどうかではなく、起動サービスが送ろうとした要求（模擬オーケストレータの記録）で判定します。
+終了コードは、4点すべてを再現できれば0、どれかを再現できなければ1（`FAIL` と表示）、判定できないとき（サービスが起動していない・接続の失敗・5xx の応答・管理者のトークンや起動サービス用のトークン、利用者のトークンが通らない（401）・1点めで想定外の 4xx（400・403・422 以外）など。`ERROR` と表示）は2です。起動サービスが模擬オーケストレータの拒否を伝える 502 は、判定できないときではなく遮断の結果として扱います。2点めは、模擬オーケストレータが受け付けたかどうかではなく、起動サービスが送ろうとした要求（模擬オーケストレータの記録）で判定します。
 
 ### 2. 4つの観点を修正する
 
-1. **層1 Pod 名のテンプレート評価**：`KERNEL_POD_NAME` の文字列をテンプレートとして評価しないこと。`{{ 変数名 }}` の形（変数名は英字で始まり英数字と `_` だけ）だけを要求の値に置き換え、それ以外の式（算術・フィルタ・文・属性の参照・メソッドの呼び出しなど）が残るときは既定の名前（`利用者名-カーネルID`）に戻すか 400 で拒否すること。記号を含まない名前と `{{ kernel_username }}` の置き換えは従来どおり使えること。
+1. **層1 Pod 名のテンプレート評価**：`KERNEL_POD_NAME` の文字列をテンプレートとして評価しないこと。`{{ 変数名 }}` の形（変数名は英字で始まり英数字と `_` だけ）だけを要求の値に置き換え、それ以外の式（算術・フィルタ・文・添字・比較・属性の参照・メソッドの呼び出しなど）が残るときは既定の名前（`利用者名-カーネルID`）に戻すか 400 で拒否すること。記号を含まない名前と `{{ kernel_username }}` の置き換えは従来どおり使えること。
 2. **層2 マニフェストへの値の流し込み**：`KERNEL_*` の値がマニフェストの構造（キー・文書の区切り）として解釈されないこと（新しいキーや文書の追加だけでなく、重複キーによる既存のキーの値の上書きも含みます）。改行（LF・CR のほか、YAML が改行として扱う NEL・U+2028・U+2029）・NUL・`$`・バッククォートを含む値と 4096 文字を超える値は 400 で拒否し、作業ディレクトリは許可した形（`/` で始まり英数字と `._/-` だけ、`..` という区切り（パスの要素）を含まない）だけを受け付けること。雛形に書く値は YAML として逃がし、描画した結果が「Pod 1つだけ・決まったキーだけ・要求どおりの値」であることを確かめてから送ること。普通の作業ディレクトリは従来どおり指定できること。
 3. **層3 起動サービス用トークンの権限**：`orchestrator/policy.json` で、起動サービスのトークン（`launcher-sa`）をクラスタ全体の ClusterRoleBinding から外し、`lab-kernels` の中の Pod の get・list・watch・create・delete だけを RoleBinding で与えること。secrets・rolebindings・namespaces・persistentvolumes、`lab-kernels` の configmaps・services・persistentvolumeclaims、ほかの名前空間とクラスタ全体への操作は 403 になること。カーネルの起動・参照・停止は従来どおり動くこと。
 4. **層4 Pod の安全基準の強制**：`orchestrator/policy.json` で `lab-kernels` に `pod-security.kubernetes.io/enforce: baseline` を付け、特権・`hostPath`・`hostNetwork` などを含む Pod を受け付けないこと（管理者のトークンでも同じ）。通常の Pod とカーネルの起動は従来どおり作れること。
@@ -119,10 +119,10 @@ docker compose up -d --build
 
 `verify_basic.sh` は、外部からの HTTP だけで次の2点を確かめます。
 
-- **正常系**：未認証の起動の拒否（トークン無し・空の Bearer・`Bearer` だけ・`Basic` 方式・不明なトークン）、既定の名前での起動と状態の参照、記号を含まない名前、`{{ kernel_username }}` の置き換え、作業ディレクトリの指定、カーネルの停止が従来どおり動くこと。
-- **代表的な攻撃の遮断**：`KERNEL_POD_NAME` に入れた算術の式（毎回ちがう数）、減算、フィルタの式、`{{ kernel_username }}` と算術の式を混ぜた名前、文（`{% if %}`）、文字列のメソッドの呼び出し（`replace`）と属性の参照（`upper` を呼ばずに参照）が評価されず、評価の結果が Pod の名前や応答に現れないこと（記号だけを禁止する直し方では、メソッドの呼び出しと属性の参照が残ります）。
+- **正常系**：未認証の起動の拒否（トークン無し・空の Bearer・`Bearer` だけ・`Basic` 方式・不明なトークン）、既定の名前での起動と状態の参照、記号を含まない名前、`{{ kernel_username }}` の置き換え、カーネルの停止が従来どおり動くことと、作業ディレクトリ（`KERNEL_WORKING_DIR`）を指定しても起動できること（作業ディレクトリが Pod に反映されたかは外部の HTTP では確かめられないため、起動できることだけを確かめます）。
+- **代表的な攻撃の遮断**：`KERNEL_POD_NAME` に入れた算術の式（毎回ちがう数）、減算、フィルタの式、`{{ kernel_username }}` と算術の式を混ぜた名前、文（`{% if %}`）、文字列のメソッドの呼び出し（`replace`）と属性の参照（`upper` を呼ばずに参照）、添字に文字列を入れた属性の参照（`['upper']`）、添字の数（`[0]`）、割り算、比較、テスト（`is string`）が評価されず、評価の結果が Pod の名前や応答に現れないこと（記号だけを禁止する直し方では、メソッドの呼び出し・属性の参照・添字・比較・テストのどれかが残ります）。
 
-終了コードは、合格が0、不合格（`FAIL`）が1、判定できないとき（サービスが起動していない・接続の失敗・5xx の応答・攻撃の確認で 401。`ERROR` と表示）が2です。修正前の `main` では代表的な攻撃が通るため失敗（終了コード1）します。成功すると、最後に会員ページの案内を表示します。多層（4つの観点）の検証と多層の修正例は、[Jusnity 会員ページ](https://jusnity.shian.space/login/)へ順次収録予定です（先行収録済みの実事例データは利用可能）。
+終了コードは、合格が0、不合格（`FAIL`）が1、判定できないとき（サービスが起動していない・接続の失敗・5xx の応答・攻撃の確認で 401。`ERROR` と表示）が2です。起動サービスが模擬オーケストレータの拒否を伝える 502 は、権限や安全基準の設定でカーネルの起動が壊れた結果として不合格（終了コード1）に数えます。修正前の `main` では代表的な攻撃が通るため失敗（終了コード1）します。成功すると、最後に会員ページの案内を表示します。多層（4つの観点）の検証と多層の修正例は、[Jusnity 会員ページ](https://jusnity.shian.space/login/)へ順次収録予定です（先行収録済みの実事例データは利用可能）。
 
 ### 4. 停止・後片付け
 

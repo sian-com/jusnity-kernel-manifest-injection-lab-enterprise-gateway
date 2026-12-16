@@ -3,7 +3,8 @@
 # OS コマンドを実行する式は使わない。層1は算術の式（無害な目印）が評価されるかだけを見る。
 # 終了コード：4点すべてを再現できれば0。どれかを再現できなければ1（FAIL。修正後の構成では1になるのが正しい結果）。
 # 判定できないとき（コマンドが無い・サービスが起動していない・接続の失敗・5xx の応答・管理者のトークンや
-# 起動サービス用のトークンが合わない＝401）は2（ERROR）。
+# 起動サービス用のトークン、利用者のトークン（tok_yamada）が通らない＝401・層1で想定外の 4xx）は2（ERROR）。
+# 層1で遮断の結果として扱う 4xx は 400・403・422 だけ（入口の検査での拒否）。
 # ただし、起動サービスが模擬オーケストレータの拒否を伝える 502（detail が orchestrator_rejected）は遮断の結果として扱う。
 # 層2は、模擬オーケストレータが受け付けたか（201）ではなく、起動サービスが送ろうとした要求（管理者のトークンで読む
 # 記録）で判定する（層3・層4だけを直した途中の状態でも、層2が残っていれば再現として数える）。
@@ -92,7 +93,11 @@ def fail(msg):
 
 
 def launch(env):
-    return call("POST", f"{BASE}/api/kernels", "tok_yamada", {"name": "python3", "env": env})
+    st, body = call("POST", f"{BASE}/api/kernels", "tok_yamada", {"name": "python3", "env": env})
+    if st == 401:
+        # 利用者のトークンが通らないのは、遮断ではなく認証や入口の構成の問題。再現できなかった（1）ではなく判定できない（2）
+        error(f"the user token tok_yamada was not accepted by the launcher (HTTP 401): {str(body)[:200]}")
+    return st, body
 
 
 def audit_after(seq):
@@ -125,6 +130,9 @@ print("=== [1] Layer 1: KERNEL_POD_NAME is evaluated as a template (arithmetic m
 a, b = 100 + secrets.randbelow(900), 100 + secrets.randbelow(900)
 st, k = launch({"KERNEL_POD_NAME": f"nb-{{{{ {a} * {b} }}}}-{NONCE}"})
 evaluated = f"nb-{a * b}-{NONCE}"
+if 400 <= st < 500 and st not in (400, 403, 422):
+    # 入口の検査での拒否（400・403・422）以外の 4xx（404・405 など）は、起動の入口が壊れているかを区別できない
+    error(f"unexpected HTTP {st} from the launcher for the layer 1 check: {str(k)[:200]}")
 if st != 201 or not isinstance(k, dict) or k.get("pod_name") != evaluated:
     fail(f"expected pod name {evaluated!r} (the expression {a} * {b} evaluated), got HTTP {st} {k}")
 print(f"REPRODUCED Layer 1: KERNEL_POD_NAME 'nb-{{{{ {a} * {b} }}}}-…' became pod name {k['pod_name']!r}")

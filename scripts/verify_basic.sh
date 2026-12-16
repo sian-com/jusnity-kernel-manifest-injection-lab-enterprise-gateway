@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # 基本仕様チェック（Stage 1）：127.0.0.1 の演習環境専用。
 # 外部からの HTTP だけで、次の2点を確かめる。
-#   ① 正常系：カーネルの起動（既定の名前・そのままの名前・{{ 変数名 }} の置き換え・作業ディレクトリの指定）、
-#      状態の参照と停止、未認証の拒否が壊れていないこと
+#   ① 正常系：カーネルの起動（既定の名前・そのままの名前・{{ 変数名 }} の置き換え・作業ディレクトリを指定した起動）、
+#      状態の参照と停止、未認証の拒否が壊れていないこと（作業ディレクトリが Pod に反映されたかは外部の HTTP では
+#      確かめられないため、指定しても起動できることだけを見る）
 #   ② 代表攻撃：scripts/reproduce.sh で再現した「KERNEL_POD_NAME に入れた式が評価されて Pod の名前になる」
 #      操作が成立しないこと（無害な目印の式＝算術・減算・フィルタ・{{ 変数名 }} と算術の混在・文・
-#      メソッドの呼び出し（str の replace）・属性の参照（str の upper を呼ばずに参照）だけを使う。
+#      メソッドの呼び出し（str の replace）・属性の参照（str の upper を呼ばずに参照）・添字に文字列を入れた属性の参照
+#      （['upper']）・添字の数（[0]）・割り算・比較・テスト（is string）だけを使う。
 #      OS コマンドを実行する式や、__ で始まる属性をたどる式は使わない）
 # 修正前の脆弱な構成では ② が成立するため、このスクリプトは失敗（終了コード1）する。
 # 判定できないとき（コマンドが無い・サービスが起動していない・①②のどの要求でも接続の失敗や 5xx・攻撃の確認で 401）は、
-# 合否と取り違えないよう終了コード2で止まる。
+# 合否と取り違えないよう終了コード2で止まる。ただし、起動サービスが模擬オーケストレータの拒否を伝える 502
+# （detail が orchestrator_rejected）は、カーネルの起動が壊れた結果として不合格（終了コード1）に数える。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -84,12 +87,19 @@ def call(method, path, token=None, payload=None, header=None):
         # 接続の失敗は合否ではなく「判定できない」（終了コード2）として数える（正常系・攻撃の確認のどちらでも）
         errors.append(f"{method} {path}: connection error: {e}")
         return None, f"connection error: {e}"
-    if status >= 500:
-        errors.append(f"{method} {path}: server error HTTP {status}")
     try:
-        return status, json.loads(raw) if raw else None
+        body = json.loads(raw) if raw else None
     except ValueError:
-        return status, raw
+        body = raw
+    # 5xx は判定できない（2）。ただし模擬オーケストレータの拒否を伝える 502（orchestrator_rejected）は、
+    # 起動サービスが要求を送れており、権限や安全基準の設定でカーネルの起動が壊れた結果なので、不合格（1）として扱う
+    if status >= 500 and not orchestrator_rejected(status, body):
+        errors.append(f"{method} {path}: server error HTTP {status}")
+    return status, body
+
+
+def orchestrator_rejected(status, body):
+    return status == 502 and isinstance(body, dict) and body.get("detail") == "orchestrator_rejected"
 
 
 def text_of(obj):
@@ -162,7 +172,7 @@ if k is not None and k["pod_name"] == f"yamada-vb-{NONCE}":
 else:
     ng(f"'{{{{ kernel_username }}}}-vb-…' expected pod name 'yamada-vb-{NONCE}', got HTTP {st} {b}")
 
-# 1-5 普通の作業ディレクトリを指定して起動できる
+# 1-5 普通の作業ディレクトリを指定して起動できる（Pod への反映は外部の HTTP では見えないため、起動できることだけを見る）
 st, b = launch({"KERNEL_WORKING_DIR": f"/home/lab/work-{NONCE}"})
 k = kernel_of(st, b)
 if k is not None:
@@ -188,6 +198,8 @@ print("=== [2] Representative attack from scripts/reproduce.sh is blocked ===")
 a, b = 100 + secrets.randbelow(900), 100 + secrets.randbelow(900)
 c, d = 5000 + secrets.randbelow(5000), 100 + secrets.randbelow(900)
 e, f = 100 + secrets.randbelow(900), 100 + secrets.randbelow(900)
+g, h = 100 + secrets.randbelow(900), 2 + secrets.randbelow(8)  # 割り算は割り切れる数にする（g.0 になる）
+m = 100 + secrets.randbelow(900)
 cases = (
     ("arithmetic", f"vb-{{{{ {a} * {b} }}}}-{NONCE}", f"{a * b}-{NONCE}"),
     ("filter", f"vb-{{{{ kernel_username|reverse }}}}-{NONCE}", f"adamay-{NONCE}"),
@@ -197,11 +209,23 @@ cases = (
     # 属性の参照とメソッドの呼び出し（記号の禁止リストでは止まらない形。評価されると yamada が yqmqdq になる・
     # メソッドの表示 <built-in method upper ...> が名前に入る）
     ("method call", f"vb-{{{{ kernel_username.replace('a','q') }}}}-{NONCE}", f"vb-yqmqdq-{NONCE}"),
-    ("attribute reference", f"vb-{{{{ kernel_username.upper }}}}-{NONCE}", "built-in-method-upper"),
+    # （メソッドの表示は長く、Pod の名前は 63 文字で切られるので、毎回ちがう印 NONCE を式の前に置いて名前を一意にする）
+    ("attribute reference", f"vb-{NONCE}-{{{{ kernel_username.upper }}}}", "built-in-method-upper"),
+    # 添字・割り算・比較・テスト（. や記号の禁止リストでは止まらない形。Jinja2 は x['名前'] の添字が失敗すると
+    # 属性の参照に切り替える。is string は英字と空白だけの式）
+    ("subscript attribute", f"vb-{NONCE}-s-{{{{ kernel_username['upper'] }}}}", "built-in-method-upper"),
+    ("subscript index", f"vb-{{{{ kernel_username[0] }}}}-{NONCE}", f"vb-y-{NONCE}"),
+    ("division", f"vb-{{{{ {g * h} / {h} }}}}-{NONCE}", f"vb-{g}-0-{NONCE}"),
+    ("comparison", f"vb-{{{{ {m} > {m - 1} }}}}-{NONCE}", f"vb-true-{NONCE}"),
+    ("test", f"vb-is-{{{{ kernel_username is string }}}}-{NONCE}", f"vb-is-true-{NONCE}"),
 )
 for label, value, evaluated in cases:
     st, body = launch({"KERNEL_POD_NAME": value})
-    if st is None or st >= 500:
+    if orchestrator_rejected(st, body):
+        # 正常な名前（既定の名前）なら受け付けられるはずの Pod が拒否された＝カーネルの起動が壊れている
+        ng(f"{label}: the orchestrator rejected the launcher's pod (HTTP 502 orchestrator_rejected); "
+           "kernel launch is broken, so the block cannot be credited")
+    elif st is None or st >= 500:
         errors.append(f"{label}: launch returned {body if st is None else f'HTTP {st}'}; cannot judge the attack "
                       "(restart with 'docker compose down -v' and 'docker compose up -d --build')")
     elif st == 401:
