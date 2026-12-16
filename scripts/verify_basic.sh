@@ -4,8 +4,9 @@
 #   ① 正常系：カーネルの起動（既定の名前・そのままの名前・{{ 変数名 }} の置き換え・作業ディレクトリの指定）、
 #      状態の参照と停止、未認証の拒否が壊れていないこと
 #   ② 代表攻撃：scripts/reproduce.sh で再現した「KERNEL_POD_NAME に入れた式が評価されて Pod の名前になる」
-#      操作が成立しないこと（無害な目印の式＝算術・フィルタ・{{ 変数名 }} と算術の混在・文だけを使う。
-#      OS コマンドを実行する式は使わない）
+#      操作が成立しないこと（無害な目印の式＝算術・減算・フィルタ・{{ 変数名 }} と算術の混在・文・
+#      メソッドの呼び出し（str の replace）・属性の参照（str の upper を呼ばずに参照）だけを使う。
+#      OS コマンドを実行する式や、__ で始まる属性をたどる式は使わない）
 # 修正前の脆弱な構成では ② が成立するため、このスクリプトは失敗（終了コード1）する。
 # 判定できないとき（コマンドが無い・サービスが起動していない・①②のどの要求でも接続の失敗や 5xx・攻撃の確認で 401）は、
 # 合否と取り違えないよう終了コード2で止まる。
@@ -193,6 +194,10 @@ cases = (
     ("subtraction", f"vb-{{{{ {c} - {d} }}}}-{NONCE}", f"vb-{c - d}-{NONCE}"),
     ("name mixed with arithmetic", f"vb-{{{{ kernel_username }}}}-{{{{ {e}*{f} }}}}-{NONCE}", f"{e * f}-{NONCE}"),
     ("statement", f"vb-{{% if 1 %}}z{{{{ kernel_username }}}}{{% endif %}}-{NONCE}", f"vb-zyamada-{NONCE}"),
+    # 属性の参照とメソッドの呼び出し（記号の禁止リストでは止まらない形。評価されると yamada が yqmqdq になる・
+    # メソッドの表示 <built-in method upper ...> が名前に入る）
+    ("method call", f"vb-{{{{ kernel_username.replace('a','q') }}}}-{NONCE}", f"vb-yqmqdq-{NONCE}"),
+    ("attribute reference", f"vb-{{{{ kernel_username.upper }}}}-{NONCE}", "built-in-method-upper"),
 )
 for label, value, evaluated in cases:
     st, body = launch({"KERNEL_POD_NAME": value})
