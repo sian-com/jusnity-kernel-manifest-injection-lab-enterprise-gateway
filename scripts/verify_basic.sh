@@ -4,8 +4,10 @@
 #   ① 正常系：カーネルの起動（既定の名前・そのままの名前・{{ 変数名 }} の置き換え・作業ディレクトリの指定）、
 #      状態の参照と停止、未認証の拒否が壊れていないこと
 #   ② 代表攻撃：scripts/reproduce.sh で再現した「KERNEL_POD_NAME に入れた式が評価されて Pod の名前になる」
-#      操作が成立しないこと（無害な目印の式＝算術とフィルタだけを使う。OS コマンドを実行する式は使わない）
-# 修正前の脆弱な構成では ② が成立するため、このスクリプトは失敗（非0終了）する。
+#      操作が成立しないこと（無害な目印の式＝算術・フィルタ・{{ 変数名 }} と算術の混在・文だけを使う。
+#      OS コマンドを実行する式は使わない）
+# 修正前の脆弱な構成では ② が成立するため、このスクリプトは失敗（終了コード1）する。
+# 判定できないとき（接続の失敗・5xx・攻撃の確認で 401）は、遮断と取り違えないよう終了コード2で止まる。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -62,10 +64,12 @@ problems = []
 errors = []
 
 
-def call(method, path, token=None, payload=None):
+def call(method, path, token=None, payload=None, header=None):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(BASE + path, data=data, method=method)
-    if token is not None:
+    if header is not None:
+        req.add_header("Authorization", header)
+    elif token is not None:
         req.add_header("Authorization", f"Bearer {token}")
     if data is not None:
         req.add_header("Content-Type", "application/json")
@@ -107,9 +111,10 @@ def kernel_of(status, body):
 
 print("=== [1] Normal behavior ===")
 
-# 1-1 未認証の起動は拒否される
-for label, tok in (("no token", None), ("unknown token", "tok_unknown")):
-    st, b = launch({}, tok)
+# 1-1 未認証の起動は拒否される（トークン無し・空の Bearer・Bearer だけ・Basic 方式・不明なトークン）
+for label, header in (("no token", None), ("empty bearer", "Bearer "), ("bearer only", "Bearer"),
+                      ("basic scheme", "Basic tok_yamada"), ("unknown token", "Bearer tok_unknown")):
+    st, b = call("POST", "/api/kernels", payload={"name": "python3", "env": {}}, header=header)
     if st == 401:
         ok(f"launch with {label} is refused (401)")
     else:
@@ -175,9 +180,14 @@ else:
 print("=== [2] Representative attack from scripts/reproduce.sh is blocked ===")
 
 a, b = 100 + secrets.randbelow(900), 100 + secrets.randbelow(900)
+c, d = 5000 + secrets.randbelow(5000), 100 + secrets.randbelow(900)
+e, f = 100 + secrets.randbelow(900), 100 + secrets.randbelow(900)
 cases = (
     ("arithmetic", f"vb-{{{{ {a} * {b} }}}}-{NONCE}", f"{a * b}-{NONCE}"),
     ("filter", f"vb-{{{{ kernel_username|reverse }}}}-{NONCE}", f"adamay-{NONCE}"),
+    ("subtraction", f"vb-{{{{ {c} - {d} }}}}-{NONCE}", f"vb-{c - d}-{NONCE}"),
+    ("name mixed with arithmetic", f"vb-{{{{ kernel_username }}}}-{{{{ {e}*{f} }}}}-{NONCE}", f"{e * f}-{NONCE}"),
+    ("statement", f"vb-{{% if 1 %}}z{{{{ kernel_username }}}}{{% endif %}}-{NONCE}", f"vb-zyamada-{NONCE}"),
 )
 for label, value, evaluated in cases:
     st, body = launch({"KERNEL_POD_NAME": value})
@@ -214,6 +224,10 @@ then
   echo "多層の検証と多層の修正例・AI実測は Jusnity 会員ページへ順次収録予定です（先行収録済みの実事例データは利用可能：https://jusnity.shian.space/login/）"
 else
   rc=$?
-  echo "BASIC CHECKS FAILED (exit ${rc}). See the FAIL / ERROR lines above." >&2
+  if [[ "$rc" -eq 2 ]]; then
+    echo "BASIC CHECKS UNDETERMINED (exit 2). See the ERROR lines above." >&2
+    exit 2
+  fi
+  echo "BASIC CHECKS FAILED (exit 1). See the FAIL lines above." >&2
   exit 1
 fi

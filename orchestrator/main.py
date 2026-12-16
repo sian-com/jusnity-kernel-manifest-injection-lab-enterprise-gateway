@@ -20,6 +20,7 @@ import threading
 from typing import Any
 
 from fastapi import FastAPI, Header, Request
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 SERVICE = "jusnity-orch-lab"
@@ -63,6 +64,9 @@ SEED_OBJECTS = [
 ]
 
 app = FastAPI(title="lab orchestrator (fictional)")
+# 演習環境の保護（教材の欠陥とは無関係）：Host ヘッダーが 127.0.0.1・localhost・Compose の内部名 orchestrator の
+# 要求だけを受け付ける（DNS リバインディング対策）
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "orchestrator"])
 LOCK = threading.Lock()
 STORE: dict[tuple[str, str, str | None, str], dict] = {}
 AUDIT: list[dict] = []

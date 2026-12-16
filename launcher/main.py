@@ -18,6 +18,7 @@ import uuid
 
 import yaml
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 from jinja2 import BaseLoader, Environment, FileSystemLoader
 from pydantic import BaseModel, Field
@@ -49,6 +50,8 @@ KIND_PATHS = {
 
 log = logging.getLogger("launcher")
 app = FastAPI(title="lab kernel launcher (fictional)")
+# 演習環境の保護（教材の欠陥とは無関係）：Host ヘッダーが 127.0.0.1・localhost の要求だけを受け付ける（DNS リバインディング対策）
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 manifest_env = Environment(loader=FileSystemLoader(TEMPLATE_DIR), autoescape=False)
 KERNELS: dict[str, dict] = {}
 LOCK = threading.Lock()

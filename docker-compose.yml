@@ -1,4 +1,4 @@
-name: jusnity-kernel-manifest-injection-lab
+name: jusnity-kernel-manifest-injection-lab-main
 
 # 教材用のデモ値（架空）。インターネットへ公開しないでください。
 # トークンはシェル環境変数（LAB_LAUNCHER_SA_TOKEN・LAB_ADMIN_TOKEN・LAB_VIEWER_TOKEN）で差し替えられます。
