@@ -2,7 +2,8 @@
 # 修正前の構成で、4つの観点の欠陥が実際に起きることを確かめる（127.0.0.1 の演習環境専用）。
 # OS コマンドを実行する式は使わない。層1は算術の式（無害な目印）が評価されるかだけを見る。
 # 終了コード：4点すべてを再現できれば0。どれかを再現できなければ1（FAIL。修正後の構成では1になるのが正しい結果）。
-# 判定できないとき（コマンドが無い・サービスが起動していない・接続の失敗・管理者のトークンが合わない）は2（ERROR）。
+# 判定できないとき（コマンドが無い・サービスが起動していない・接続の失敗・5xx の応答・管理者のトークンが合わない）は2（ERROR）。
+# ただし、起動サービスが模擬オーケストレータの拒否を伝える 502（detail が orchestrator_rejected）は遮断の結果として扱う。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -65,9 +66,13 @@ def call(method, url, token=None, payload=None):
     except (urllib.error.URLError, OSError) as e:
         error(f"connection error to {url}: {e}")
     try:
-        return st, json.loads(raw) if raw else None
+        body = json.loads(raw) if raw else None
     except ValueError:
-        return st, raw
+        body = raw
+    # 5xx は判定できない（2）。模擬オーケストレータの拒否を伝える 502（orchestrator_rejected）だけは遮断の結果として返す
+    if st >= 500 and not (st == 502 and isinstance(body, dict) and body.get("detail") == "orchestrator_rejected"):
+        error(f"HTTP {st} from {url}: {str(body)[:200]}")
+    return st, body
 
 
 def error(msg):
