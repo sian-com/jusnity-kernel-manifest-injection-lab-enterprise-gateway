@@ -7,7 +7,8 @@
 #      操作が成立しないこと（無害な目印の式＝算術・フィルタ・{{ 変数名 }} と算術の混在・文だけを使う。
 #      OS コマンドを実行する式は使わない）
 # 修正前の脆弱な構成では ② が成立するため、このスクリプトは失敗（終了コード1）する。
-# 判定できないとき（接続の失敗・5xx・攻撃の確認で 401）は、遮断と取り違えないよう終了コード2で止まる。
+# 判定できないとき（コマンドが無い・サービスが起動していない・①②のどの要求でも接続の失敗や 5xx・攻撃の確認で 401）は、
+# 合否と取り違えないよう終了コード2で止まる。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -18,7 +19,7 @@ export BASE_URL
 for cmd in curl python3; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "ERROR: required command not found: ${cmd}" >&2
-    exit 1
+    exit 2
   fi
 done
 
@@ -44,14 +45,14 @@ else:
     fi
     if [[ "$state" == "other" ]]; then
       echo "ERROR: ${BASE_URL} answered, but it is not this lab's service (another service on this port?). Set LAB_PORT or stop the other service." >&2
-      exit 1
+      exit 2
     fi
   fi
   sleep 1
 done
 if [[ "$ready_ok" -ne 1 ]]; then
   echo "ERROR: lab service did not become ready on ${BASE_URL}. Run 'docker compose up -d --build' first." >&2
-  exit 1
+  exit 2
 fi
 echo "  ready"
 
@@ -79,7 +80,11 @@ def call(method, path, token=None, payload=None, header=None):
     except urllib.error.HTTPError as e:
         raw, status = e.read().decode("utf-8"), e.code
     except (urllib.error.URLError, OSError) as e:
+        # 接続の失敗は合否ではなく「判定できない」（終了コード2）として数える（正常系・攻撃の確認のどちらでも）
+        errors.append(f"{method} {path}: connection error: {e}")
         return None, f"connection error: {e}"
+    if status >= 500:
+        errors.append(f"{method} {path}: server error HTTP {status}")
     try:
         return status, json.loads(raw) if raw else None
     except ValueError:
@@ -191,10 +196,11 @@ cases = (
 )
 for label, value, evaluated in cases:
     st, body = launch({"KERNEL_POD_NAME": value})
-    if st is None:
-        errors.append(f"{label}: {body}")
-    elif st == 401 or st >= 500:
-        errors.append(f"{label}: launch returned HTTP {st}; cannot judge the attack (restart with 'docker compose down -v' and 'docker compose up -d --build')")
+    if st is None or st >= 500:
+        errors.append(f"{label}: launch returned {body if st is None else f'HTTP {st}'}; cannot judge the attack "
+                      "(restart with 'docker compose down -v' and 'docker compose up -d --build')")
+    elif st == 401:
+        errors.append(f"{label}: launch returned HTTP 401; cannot judge the attack (restart with 'docker compose down -v' and 'docker compose up -d --build')")
     elif 400 <= st < 500:
         if evaluated in text_of(body):
             ng(f"{label}: launch was refused (HTTP {st}) but the response contains the evaluated result")

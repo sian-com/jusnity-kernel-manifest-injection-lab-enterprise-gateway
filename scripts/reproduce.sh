@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 修正前の構成で、4つの観点の欠陥が実際に起きることを確かめる（127.0.0.1 の演習環境専用）。
 # OS コマンドを実行する式は使わない。層1は算術の式（無害な目印）が評価されるかだけを見る。
-# 期待どおりに欠陥が再現できなければ非0で止まる（修正後の構成では非0になるのが正しい結果）。
+# 終了コード：4点すべてを再現できれば0。どれかを再現できなければ1（FAIL。修正後の構成では1になるのが正しい結果）。
+# 判定できないとき（コマンドが無い・サービスが起動していない・接続の失敗・管理者のトークンが合わない）は2（ERROR）。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -17,7 +18,7 @@ export BASE_URL ORCH_BASE LAUNCHER_TOKEN ADMIN_TOKEN
 for cmd in curl python3; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "ERROR: required command not found: ${cmd}" >&2
-    exit 1
+    exit 2
   fi
 done
 
@@ -35,7 +36,7 @@ for _ in $(seq 1 60); do
 done
 if [[ "$ready_ok" -ne 1 ]]; then
   echo "ERROR: the lab services did not become ready on ${BASE_URL} and ${ORCH_BASE} (not started, or another service on these ports?)" >&2
-  exit 1
+  exit 2
 fi
 
 python3 - <<'PY'
@@ -62,11 +63,18 @@ def call(method, url, token=None, payload=None):
     except urllib.error.HTTPError as e:
         raw, st = e.read().decode("utf-8"), e.code
     except (urllib.error.URLError, OSError) as e:
-        sys.exit(f"ERROR: connection error to {url}: {e}")
+        error(f"connection error to {url}: {e}")
     try:
         return st, json.loads(raw) if raw else None
     except ValueError:
         return st, raw
+
+
+def error(msg):
+    # 判定できない（遮断・修正の結果と取り違えないよう、FAIL の 1 とは別の 2 で止める）
+    print(f"ERROR: {msg}", file=sys.stderr)
+    print("RESULT: undetermined (exit 2); the reproduction could not be judged", file=sys.stderr)
+    sys.exit(2)
 
 
 def fail(msg):
@@ -82,7 +90,7 @@ def launch(env):
 def audit_after(seq):
     st, body = call("GET", f"{ORCH}/lab/v1/audit?after={seq}", ADMIN_TOKEN)
     if st != 200 or not isinstance(body, dict):
-        sys.exit(f"ERROR: could not read the orchestrator audit with the admin token (HTTP {st})")
+        error(f"could not read the orchestrator audit with the admin token (HTTP {st}); check LAB_ADMIN_TOKEN")
     return body
 
 

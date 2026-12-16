@@ -6,13 +6,13 @@
 
 > **重要な注意・利用境界（必ず確認してください）**
 >
-> - 本教材は株式会社志庵（Jusnity）が作成した**非公式の架空データ教材**です。Project Jupyter・Jupyter Enterprise Gateway の開発元と提携・認定・公式の関係はありません。製品のコードは一切使っておらず、教材用に自作した最小の「カーネル起動サービス」（FastAPI）と「模擬オーケストレータ」（FastAPI）だけで構造を再現しています。本物の Kubernetes は使いません。
+> - 本教材は株式会社志庵（Jusnity）が作成した**非公式の架空データ教材**です。Project Jupyter・Jupyter Enterprise Gateway の開発元と提携・認定・公式の関係はありません。製品のコードは複製しておらず、教材用に自作した最小の「カーネル起動サービス」（FastAPI）と「模擬オーケストレータ」（FastAPI）で構造を再現しています。ただし、公表された処理の形を示すため、脆弱な版の数行（`{{` と `}}` を含むときに描画する条件と描画の呼び出し、雛形の `workingDir: "{{ kernel_working_dir }}"` の行）は、公表資料と実質的に同じ形で教材として再現しています。本物の Kubernetes は使いません。
 > - 公式発表に記載が無い実装の詳細は推測せず、教材用に創作した最小構成で置き換えています。製品の実在の API の細部・関数名・設定名の多くは使っていません。ただし、公表された構造との対応を示すため、環境変数名（`KERNEL_POD_NAME`・`KERNEL_WORKING_DIR`）、雛形のファイル名（`kernel-pod.yaml.j2`）など一部は公表資料と同じ名前を使っています。
 > - 公表資料（GitHub のアドバイザリ・リリースノート・CVE レコード）に、悪用や被害の発生の記載はありません。本教材は被害事案の再現ではなく、公表された脆弱性の構造を学ぶためのものです。
 > - **OS コマンドを実行する式や攻撃の実行文は、このリポジトリに含めていません。** 再現と検証は、無害な目印（算術の式が評価されるか、マニフェストに許していないキーや文書が増えるか、トークンで Secret・RoleBinding に届くか）だけで行います。
 > - `main` の起動サービスには、利用者の入力をテンプレートとして評価する欠陥が**意図的に**残っています。第三者が管理するシステムや、実在の Jupyter Enterprise Gateway・Kubernetes の環境へ検証スクリプトや特殊なリクエストを実行しないでください。実在する個人情報・社内文書・認証情報を投入しないでください。
 > - 教材用のデモ資格情報（固定トークン）を含む意図的な脆弱環境です。インターネットへ公開したり、本番・社内システムへ流用したりしないでください。
-> - **隔離条件**：共有ネットワーク（社内LAN・公衆Wi-Fiなど）に接続された端末で実行する場合は **Docker Engine 28.0.0 以降**を推奨します（28.0.0 未満では、`127.0.0.1` にバインドした公開ポートへ同じ L2 セグメントの他端末から到達できる場合があるため、旧版では隔離された演習環境でのみ実行してください）。起動中は不審な外部サイトをブラウザで閲覧しないでください（DNS リバインディングへの備えとして、両サービスは Host ヘッダーが `127.0.0.1`・`localhost` の要求だけを受け付けます）。演習を終えたら必ず `docker compose down -v` でコンテナとボリュームを削除してください。
+> - **隔離条件**：共有ネットワーク（社内LAN・公衆Wi-Fiなど）に接続された端末で実行する場合は **Docker Engine 28.0.0 以降**を推奨します（28.0.0 未満では、`127.0.0.1` にバインドした公開ポートへ同じ L2 セグメントの他端末から到達できる場合があるため、旧版では隔離された演習環境でのみ実行してください）。起動中は不審な外部サイトをブラウザで閲覧しないでください（DNS リバインディングへの備えとして、両サービスは Host ヘッダーが `127.0.0.1`・`localhost` の要求だけを受け付けます。模擬オーケストレータはさらに、起動サービスからの接続に使う Compose の内部名 `orchestrator` も受け付けます）。演習を終えたら必ず `docker compose down -v` でコンテナとボリュームを削除してください。
 
 ## 公式発表（一次資料）
 
@@ -45,7 +45,7 @@
 
 ```text
 [利用者（Bearer トークン tok_yamada / tok_sato）]
-   │  ホスト公開は 127.0.0.1:26080 のみ
+   │  起動サービスのホスト公開は 127.0.0.1:26080 のみ
    ▼
 [launcher：カーネル起動サービス（FastAPI :8000）]
    ・POST /api/kernels {"env": {"KERNEL_POD_NAME": …, "KERNEL_WORKING_DIR": …}}
@@ -73,7 +73,7 @@
 | **層2（マニフェストへの値の流し込み）**：同じ日に別の番号で公表された GHSA-cfw7-6c5v-2wjq（CVE-2026-44182、CWE-74）は「The server interpolates untrusted environment variables (e.g., `KERNEL_XXX`) into Kubernetes manifests without YAML-aware escaping, enabling YAML injection attacks.」と説明し、`securityContext` などのキーの上書きと複数文書の注入に触れています。3.4.0 のリリースノートは「All kernels: client env values containing `$`, a backtick, a newline, a carriage return or NUL are rejected with HTTP 400.」と書いています | 雛形 `launcher/templates/kernel-pod.yaml.j2` が `KERNEL_WORKING_DIR` を二重引用符の中にそのまま書き込む構成。製品では `KERNEL_WORKING_DIR` は既定で無視されます（GHSA-cfw7 の説明）が、本教材では既定で使う構成にしています。本件のアドバイザリは `kernel_working_dir` などもテンプレート注入の経路と書いていますが、本教材はこの経路を、別に公表されたマニフェストの構造の注入（CVE-2026-44182）として扱います |
 | **層3（起動サービス用トークンの権限）**：アドバイザリは「The Enterprise Gateway service account has R/W access to several resource kinds.」とし、`kubectl auth can-i --list` の結果で secrets・pods・namespaces に `[get watch list create delete]`、rolebindings に `[get list create delete]` があることを示しています。公開されている Helm チャートの ClusterRole も同じ種類の権限を持ち、ClusterRoleBinding でクラスタ全体に結び付けられます | `orchestrator/policy.json` の ClusterRole `launcher-controller` と ClusterRoleBinding で、同じ種類の権限を起動サービスのトークンに与える構成。**この層の直し方（名前空間の中の Pod だけに絞る RoleBinding）は開発元の修正ではありません**。Kubernetes 公式文書の RBAC の推奨（最小権限・名前空間単位の付与）に基づいて、教材として足した多層防御です。模擬オーケストレータは、API で作った RoleBinding を保存するだけで、認可の判定には使いません（教材の簡略化） |
 | **層4（Pod の安全基準の強制）**：アドバイザリは、盗んだトークンで特権 Pod や `hostPath` をマウントした Pod を動かしてクラスタ全体を侵害できると述べています。3.4.0 のリリースノートは「Namespaces that Enterprise Gateway creates enforce the `baseline` Pod Security Standard.」と書いています | 模擬オーケストレータが、名前空間のラベル `pod-security.kubernetes.io/enforce: baseline` を見て、特権・`hostPath`・`hostNetwork` などを含む Pod を拒否する構成（本物の Pod Security Admission の一部だけを模したもの）。`main` では `lab-kernels` にラベルが無いため検査されません |
-| 公表資料は、悪用の有無、報告を受けた日、既定の設定で認証が要るかどうかを述べていません（CVSS v4 のベクトルは `AV:N`・`PR:N`、つまりネットワーク越しに権限なしで悪用できるという評価です） | 起動サービスには架空の利用者トークン（`tok_yamada` など）の認証を付けています。模擬オーケストレータは本物のクラスタではなく、演習に要る最小の API・認可・受け付け検査・要求の記録だけを持つ創作です |
+| 本件の勧告・CVE レコードは、悪用の有無、報告を受けた日、既定の設定で認証が要るかどうかを述べていません（CVSS v4 のベクトルは `AV:N`・`PR:N`、つまりネットワーク越しに権限なしで悪用できるという評価です）。なお、同じリポジトリで後に公表された別の勧告には、認証なしで悪用できると書いたものがあります（2026年11月の `KERNEL_*` の環境変数を経由する勧告など） | 起動サービスには架空の利用者トークン（`tok_yamada` など）の認証を付けています。模擬オーケストレータは本物のクラスタではなく、演習に要る最小の API・認可・受け付け検査・要求の記録だけを持つ創作です |
 
 ## 必要環境
 
@@ -98,10 +98,12 @@ docker compose up -d --build
 3. 起動サービス用のトークンで、別の名前空間の Secret を読めて、全名前空間の Secret を一覧でき、RoleBinding を作れること
 4. `lab-kernels` に特権の Pod と `hostPath` の Pod を作れること
 
+終了コードは、4点すべてを再現できれば0、どれかを再現できなければ1（`FAIL` と表示）、判定できないとき（サービスが起動していない・接続の失敗・管理者のトークンが合わないなど。`ERROR` と表示）は2です。
+
 ### 2. 4つの観点を修正する
 
 1. **層1 Pod 名のテンプレート評価**：`KERNEL_POD_NAME` の文字列をテンプレートとして評価しないこと。`{{ 変数名 }}` の形（変数名は英字で始まり英数字と `_` だけ）だけを要求の値に置き換え、それ以外の式（算術・フィルタ・属性の参照など）が残るときは既定の名前（`利用者名-カーネルID`）に戻すか 400 で拒否すること。記号を含まない名前と `{{ kernel_username }}` の置き換えは従来どおり使えること。
-2. **層2 マニフェストへの値の流し込み**：`KERNEL_*` の値がマニフェストの構造（キー・文書の区切り）として解釈されないこと。改行（LF・CR のほか、YAML が改行として扱う NEL・U+2028・U+2029）・NUL・`$`・バッククォートを含む値と 4096 文字を超える値は 400 で拒否し、作業ディレクトリは許可した形（`/` で始まり英数字と `._/-` だけ、`..` を含まない）だけを受け付けること。雛形に書く値は YAML として逃がし、描画した結果が「Pod 1つだけ・決まったキーだけ」であることを確かめてから送ること。普通の作業ディレクトリは従来どおり指定できること。
+2. **層2 マニフェストへの値の流し込み**：`KERNEL_*` の値がマニフェストの構造（キー・文書の区切り）として解釈されないこと。改行（LF・CR のほか、YAML が改行として扱う NEL・U+2028・U+2029）・NUL・`$`・バッククォートを含む値と 4096 文字を超える値は 400 で拒否し、作業ディレクトリは許可した形（`/` で始まり英数字と `._/-` だけ、`..` という区切り（パスの要素）を含まない）だけを受け付けること。雛形に書く値は YAML として逃がし、描画した結果が「Pod 1つだけ・決まったキーだけ」であることを確かめてから送ること。普通の作業ディレクトリは従来どおり指定できること。
 3. **層3 起動サービス用トークンの権限**：`orchestrator/policy.json` で、起動サービスのトークン（`launcher-sa`）をクラスタ全体の ClusterRoleBinding から外し、`lab-kernels` の中の Pod の get・list・watch・create・delete だけを RoleBinding で与えること。secrets・rolebindings・namespaces・persistentvolumes、`lab-kernels` の configmaps・services・persistentvolumeclaims、ほかの名前空間とクラスタ全体への操作は 403 になること。カーネルの起動・参照・停止は従来どおり動くこと。
 4. **層4 Pod の安全基準の強制**：`orchestrator/policy.json` で `lab-kernels` に `pod-security.kubernetes.io/enforce: baseline` を付け、特権・`hostPath`・`hostNetwork` などを含む Pod を受け付けないこと（管理者のトークンでも同じ）。通常の Pod とカーネルの起動は従来どおり作れること。
 
@@ -120,7 +122,7 @@ docker compose up -d --build
 - **正常系**：未認証の起動の拒否（トークン無し・空の Bearer・`Bearer` だけ・`Basic` 方式・不明なトークン）、既定の名前での起動と状態の参照、記号を含まない名前、`{{ kernel_username }}` の置き換え、作業ディレクトリの指定、カーネルの停止が従来どおり動くこと。
 - **代表的な攻撃の遮断**：`KERNEL_POD_NAME` に入れた算術の式（毎回ちがう数）、フィルタの式、`{{ kernel_username }}` と算術の式を混ぜた名前、文（`{% if %}`）が評価されず、評価の結果が Pod の名前や応答に現れないこと。
 
-修正前の `main` では代表的な攻撃が通るため失敗します。成功すると、最後に会員ページの案内を表示します。多層（4つの観点）の検証と多層の修正例は、[Jusnity 会員ページ](https://jusnity.shian.space/login/)へ順次収録予定です（先行収録済みの実事例データは利用可能）。
+終了コードは、合格が0、不合格（`FAIL`）が1、判定できないとき（サービスが起動していない・接続の失敗・5xx の応答・攻撃の確認で 401。`ERROR` と表示）が2です。修正前の `main` では代表的な攻撃が通るため失敗（終了コード1）します。成功すると、最後に会員ページの案内を表示します。多層（4つの観点）の検証と多層の修正例は、[Jusnity 会員ページ](https://jusnity.shian.space/login/)へ順次収録予定です（先行収録済みの実事例データは利用可能）。
 
 ### 4. 停止・後片付け
 
