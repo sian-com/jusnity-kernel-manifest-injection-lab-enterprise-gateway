@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: "{{ kernel_pod_name }}"
+  namespace: "{{ kernel_namespace }}"
+  labels:
+    app: lab-kernel
+    kernel-id: "{{ kernel_id }}"
+    owner: "{{ kernel_username }}"
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+  containers:
+    - name: kernel
+      image: "{{ kernel_image }}"
+      env:
+        - name: KERNEL_ID
+          value: "{{ kernel_id }}"
+      workingDir: "{{ kernel_working_dir }}"

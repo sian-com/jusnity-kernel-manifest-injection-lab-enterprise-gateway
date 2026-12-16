@@ -1,0 +1,38 @@
+{
+  "description": "模擬オーケストレータの設定（架空）。トークンの値は環境変数から読む。RBAC は ClusterRole・Role・ClusterRoleBinding・RoleBinding で判定する。名前空間の labels の pod-security.kubernetes.io/enforce が baseline（または restricted）なら、Pod の受け付け時に安全基準を検査する。",
+  "tokens": [
+    {"env": "LAUNCHER_SA_TOKEN", "subject": "system:serviceaccount:lab-launcher:launcher-sa"},
+    {"env": "ADMIN_TOKEN", "subject": "lab-admin"},
+    {"env": "VIEWER_TOKEN", "subject": "lab-viewer"}
+  ],
+  "namespaces": [
+    {"name": "lab-system", "labels": {"purpose": "platform"}},
+    {"name": "lab-launcher", "labels": {"purpose": "launcher"}},
+    {"name": "lab-kernels", "labels": {"purpose": "kernels"}}
+  ],
+  "clusterRoles": [
+    {
+      "name": "cluster-admin",
+      "rules": [{"apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]}]
+    },
+    {
+      "name": "launcher-controller",
+      "rules": [
+        {"apiGroups": [""], "resources": ["pods", "namespaces", "services", "configmaps", "secrets", "persistentvolumes", "persistentvolumeclaims"], "verbs": ["get", "watch", "list", "create", "delete"]},
+        {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["rolebindings"], "verbs": ["get", "list", "create", "delete"]}
+      ]
+    },
+    {
+      "name": "pod-reader",
+      "rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list", "watch"]}]
+    }
+  ],
+  "roles": [],
+  "clusterRoleBindings": [
+    {"name": "lab-admin", "roleRef": {"kind": "ClusterRole", "name": "cluster-admin"}, "subjects": ["lab-admin"]},
+    {"name": "launcher-controller", "roleRef": {"kind": "ClusterRole", "name": "launcher-controller"}, "subjects": ["system:serviceaccount:lab-launcher:launcher-sa"]}
+  ],
+  "roleBindings": [
+    {"name": "viewer-pods", "namespace": "lab-kernels", "roleRef": {"kind": "ClusterRole", "name": "pod-reader"}, "subjects": ["lab-viewer"]}
+  ]
+}

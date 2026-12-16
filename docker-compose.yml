@@ -1,0 +1,44 @@
+name: jusnity-kernel-manifest-injection-lab
+
+# 教材用のデモ値（架空）。インターネットへ公開しないでください。
+# トークンはシェル環境変数（LAB_LAUNCHER_SA_TOKEN・LAB_ADMIN_TOKEN・LAB_VIEWER_TOKEN）で差し替えられます。
+x-hardening: &hardening
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  orchestrator:
+    build: ./orchestrator
+    <<: *hardening
+    environment:
+      POLICY_FILE: /etc/orchestrator/policy.json
+      LAUNCHER_SA_TOKEN: ${LAB_LAUNCHER_SA_TOKEN:-sa-launcher-demo-token-0001}
+      ADMIN_TOKEN: ${LAB_ADMIN_TOKEN:-lab-admin-demo-token-0001}
+      VIEWER_TOKEN: ${LAB_VIEWER_TOKEN:-lab-viewer-demo-token-0001}
+    volumes:
+      - ./orchestrator/policy.json:/etc/orchestrator/policy.json:ro
+    ports:
+      - "127.0.0.1:${LAB_ORCH_PORT:-26081}:8001"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/ready', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  launcher:
+    build: ./launcher
+    <<: *hardening
+    environment:
+      ORCH_URL: http://orchestrator:8001
+      ORCH_TOKEN: ${LAB_LAUNCHER_SA_TOKEN:-sa-launcher-demo-token-0001}
+      LAUNCH_NAMESPACE: lab-kernels
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${LAB_PORT:-26080}:8000"
